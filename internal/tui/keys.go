@@ -90,6 +90,12 @@ func (m *model) burstKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (m *model) quit() tea.Cmd {
+	if m.viewer != nil {
+		// Stop a picture still on its way, which would otherwise be
+		// drawn after Bubble Tea has handed the terminal back, and
+		// delete Kitty pictures, which outlive the screen they're on.
+		m.viewer.forget(m)
+	}
 	// Keep what was typed as the chat's draft, then leave.
 	if m.openJID != "" && m.editing == nil {
 		if text := m.ed.Value(); text != m.open.Draft || m.drafts[m.openJID] != "" {
@@ -524,7 +530,8 @@ func (m *model) activate() tea.Cmd {
 	case v.Media != nil && v.Media.ViewOnce:
 		return m.info("View-once media can only be opened on your phone.")
 	case v.Kind == whatsapp.KindImage || v.Kind == whatsapp.KindSticker:
-		return tea.Batch(m.info("Loading photo…"), saveMediaCmd(m.ctx, m.be, *v, m.opts.MediaDir, purposeView))
+		m.wantPhoto = photoKey(v.Message)
+		return tea.Batch(m.info(loadingPhoto), saveMediaCmd(m.ctx, m.be, *v, m.opts.MediaDir, purposeView))
 	case v.Media != nil:
 		return m.openSelected()
 	case firstURL(v.Body) != "":
@@ -606,7 +613,10 @@ func (m *model) askDelete() tea.Cmd {
 // --- mouse ---
 
 func (m *model) handleMouse(msg tea.MouseMsg) tea.Cmd {
-	if m.viewer != nil || m.overlay != nil {
+	if m.viewer != nil {
+		return m.viewer.mouse(m, msg)
+	}
+	if m.overlay != nil {
 		return nil
 	}
 	l := m.calc()

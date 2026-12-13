@@ -11,8 +11,12 @@
 //	img = nil                         // let the decoded pixels go
 //	err = termimg.WriteSixel(out, small, 256)
 //
-// The package depends on nothing but the standard library and
-// golang.org/x/image, and knows nothing about the rest of the app.
+// To learn what the terminal can draw, ask it with Query before anything
+// else reads the terminal, and pass the answers to DetectTerminal.
+//
+// The package depends on nothing but the standard library,
+// golang.org/x/image, golang.org/x/sys and golang.org/x/term (to ask the
+// terminal), and knows nothing about the rest of the app.
 package termimg
 
 import (
@@ -22,12 +26,14 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	_ "image/gif" // register the decoders image.Decode chooses from
 	_ "image/jpeg"
-	_ "image/png"
+	"image/png"
 	"io"
 	"math"
 	"os"
+	"strings"
 
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/webp"
@@ -167,7 +173,90 @@ func decode(r io.ReadSeeker, size, budget int64) (image.Image, Info, error) {
 	if err != nil {
 		return nil, h.Info, fmt.Errorf("decoding %s image: %w", h.Format, err)
 	}
+	if h.Format == "gif" {
+		if img, err = onGIFScreen(img, h.Width, h.Height, size, budget); err != nil {
+			return nil, h.Info, err
+		}
+	}
 	return img, h.Info, nil
+}
+
+// onGIFScreen puts a GIF's first frame where it belongs on the GIF's
+// logical screen, w x h, the size Probe reports and pictures are planned
+// for. Encoders that trim transparent borders store a first frame smaller
+// than the screen, or away from its corner; left as it is, it would be
+// stretched to the screen's size. The rest of the screen is transparent.
+//
+// The screen takes a byte a pixel, as the frame does, whenever its palette
+// can hold a transparent colour (see clearIndex). Otherwise it takes four,
+// while the frame is still held: more than Cost counted, so that case is
+// checked against budget here, size (the file's) included as in Cost.
+func onGIFScreen(img image.Image, w, h int, size, budget int64) (image.Image, error) {
+	screen := image.Rect(0, 0, w, h)
+	if img.Bounds() == screen || screen.Empty() {
+		return img, nil
+	}
+	part := img.Bounds().Intersect(screen)
+	if p, ok := img.(*image.Paletted); ok {
+		if pal, clear := clearIndex(p, part); clear >= 0 {
+			out := image.NewPaletted(screen, pal)
+			if clear != 0 {
+				for i := range out.Pix {
+					out.Pix[i] = uint8(clear)
+				}
+			}
+			for y := part.Min.Y; y < part.Max.Y; y++ {
+				copy(out.Pix[out.PixOffset(part.Min.X, y):out.PixOffset(part.Max.X, y)],
+					p.Pix[p.PixOffset(part.Min.X, y):p.PixOffset(part.Max.X, y)])
+			}
+			return out, nil
+		}
+	}
+	frameBPP := int64(4)
+	if _, ok := img.(*image.Paletted); ok {
+		frameBPP = 1
+	}
+	b := img.Bounds()
+	need := satAdd(satAdd(max(size, 0), pixelBytes(b.Dx(), b.Dy(), frameBPP)), pixelBytes(w, h, 4))
+	if need > budget {
+		return nil, fmt.Errorf("%dx%d gif needs about %d MB to put its first frame on its screen, the budget is %d MB: %w",
+			w, h, mb(need), mb(budget), ErrTooLarge)
+	}
+	out := image.NewRGBA(screen)
+	draw.Draw(out, part, img, part.Min, draw.Src)
+	return out, nil
+}
+
+// clearIndex returns a palette for p with a fully transparent colour in
+// it, and that colour's index: p's own if it has one; p's with one added
+// if there is room; or else a copy of p's with a colour the frame doesn't
+// use (within part, the part that is shown) made transparent. The index is
+// -1 when the frame uses all 256 colours.
+func clearIndex(p *image.Paletted, part image.Rectangle) (color.Palette, int) {
+	pal := p.Palette
+	for i, c := range pal {
+		if _, _, _, a := c.RGBA(); a == 0 {
+			return pal, i
+		}
+	}
+	if len(pal) < 256 {
+		pal = append(pal[:len(pal):len(pal)], color.RGBA{})
+		return pal, len(pal) - 1
+	}
+	var used [256]bool
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		for _, i := range p.Pix[p.PixOffset(part.Min.X, y):p.PixOffset(part.Max.X, y)] {
+			used[i] = true
+		}
+	}
+	for i, u := range used {
+		if !u {
+			pal = append(color.Palette(nil), pal...)
+			pal[i] = color.RGBA{}
+			return pal, i
+		}
+	}
+	return pal, -1
 }
 
 // mb rounds a byte count up to whole megabytes, for messages.
@@ -185,6 +274,13 @@ type header struct {
 func probe(r io.ReadSeeker, size int64) (header, error) {
 	cfg, format, err := image.DecodeConfig(bufio.NewReader(r))
 	if err != nil {
+		// image/png turns down, as a "dimension overflow", a picture
+		// whose bytes can't be counted in an int: on a 32-bit system,
+		// one far beyond any budget.
+		var unsupported png.UnsupportedError
+		if errors.As(err, &unsupported) && strings.Contains(string(unsupported), "dimension overflow") {
+			return header{}, fmt.Errorf("reading image header: %w (%w)", ErrTooLarge, err)
+		}
 		return header{}, fmt.Errorf("reading image header: %w", err)
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 {

@@ -8,10 +8,43 @@ from v1.0.0 onward.
 
 ## [Unreleased]
 
+### Security
+
+- On Windows, anyone who could message you could run commands on your
+  computer while the chat app or `wa watch` was open. Desktop
+  notifications went through beeep and go-toast, which put the sender's
+  name and the message text into the toast's XML without escaping it.
+  When text such as `]]>` broke that XML, go-toast tried again by
+  pasting the same XML into a PowerShell script and running it in a
+  hidden window, so a `$(...)` in a message, a push name or a group's
+  subject ran as a command. Notifications are on by default, so no
+  setting stood in the way. wa now builds the toast itself, with the
+  text escaped, and shows it through the Windows Runtime only: there is
+  no PowerShell route, and a test fails the build if one comes back. On
+  every system, notification text loses control characters and is capped
+  in length, and popups are labelled "wa" instead of "DefaultAppName".
+
 ### TUI overhaul
 
 Fixed
 
+- Photos looked blurry. The drawing mode was guessed from environment
+  variables, so most terminals that can show real pixels (VS Code,
+  Konsole, foot, WezTerm, any terminal over SSH or in tmux) got block
+  characters; pictures were sized for a cell of 10×20 pixels whatever
+  the real one; and the viewer couldn't zoom. wa now asks the terminal
+  what it can draw and how big its cells are (Windows consoles too),
+  sizes pictures to the real pixels, and the viewer zooms, fills the
+  screen and moves around. Photos too big to decode within the memory
+  budget (HD photos saved progressively) are drawn by a short-lived
+  helper process instead of being refused. Half blocks fall back to 256
+  colours where 24-bit colour isn't available, and a screen update can
+  no longer land in the middle of a picture and corrupt it. In tmux,
+  pictures need tmux 3.4 or later in a terminal with Sixel, and tmux
+  has to know the size of that terminal's cells; over SSH from inside
+  tmux wa can't check, so it draws block characters unless
+  `imageProtocol` is `sixel`. With `imageProtocol` set to `blocks` the
+  terminal isn't asked anything.
 - Pasting text with line breaks sent the first line at once and each
   other line as its own message. On Windows every pasted line break
   reached the TUI as an Enter key press. The TUI now reads the Windows

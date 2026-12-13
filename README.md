@@ -60,7 +60,11 @@ A few more keys: Ctrl+P pins a chat, Ctrl+A archives it, Ctrl+T mutes it and Ctr
 
 You also get delivery ticks, typing and last seen, replies with the message they quote, reactions, edits, polls, drafts saved per chat, mouse scrolling and clicking, and older messages loading as you scroll up.
 
-Photos open at the best quality your terminal can show. Windows Terminal, Kitty and iTerm2 show real pixels. Other terminals fall back to block characters. Press m to switch the drawing mode, or o to open the original in your image viewer. Photos you send keep their original quality instead of being recompressed.
+Photos open at the best quality your terminal can show. wa asks the terminal what it can draw, so photos show in real pixels in Windows Terminal, kitty, Ghostty, WezTerm, iTerm2, Konsole, foot, VS Code and others, also over SSH, and in tmux 3.4 or later when the terminal around it can. Other terminals get block characters. In the photo viewer, + and - zoom, f fills the screen (handy for screenshots), the arrow keys move around, m switches the drawing mode and o opens the original in your image viewer. Photos you send keep their original quality instead of being recompressed.
+
+In VS Code, turn on `terminal.integrated.enableImages` to see real pixels. Windows Terminal stretches every picture over a grid of 10×20 pixels per character, so photos look softer at display scaling above 100%: zoom in with +, or press o for the original.
+
+In tmux, photos show in real pixels only when tmux knows how big the terminal's cells are: `tmux display -p '#{client_cell_width}'` prints a number above 0. When you run wa over SSH from inside tmux, wa can't ask tmux what the terminal around it can show, so it uses block characters; if your tmux shows pictures, run `wa config set imageProtocol sixel` on that machine. With `imageProtocol` set to `blocks`, wa doesn't ask the terminal anything at start.
 
 If you just want to look around first, `WA_DEMO=1 wa` opens the app with made-up chats. Nothing connects and nothing gets sent.
 

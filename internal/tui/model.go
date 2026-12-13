@@ -16,7 +16,7 @@ package tui
 
 import (
 	"context"
-	"io"
+	"os"
 	"sync/atomic"
 	"time"
 
@@ -40,12 +40,21 @@ const (
 	focusMessages                  // a message is selected; keys act on it
 )
 
-// Options are the user's settings the TUI needs (from config.json).
+// Options are the user's settings the TUI needs (from config.json), and
+// what was found out about the terminal.
 type Options struct {
-	Mouse         bool
-	ImageProtocol termimg.Protocol
-	MediaDir      string // where media opened for viewing is kept
-	DownloadDir   string // where "save" puts files
+	Mouse bool
+	// Terminal is how photos are drawn (Terminal.Protocol: from the
+	// imageProtocol setting, else detected).
+	Terminal termimg.Terminal
+	// TTY is the terminal's output, asked for its cell size in pixels
+	// each time a photo is drawn (see termimg.TTYCellSize); nil if none.
+	TTY *os.File
+	// Colors is how many colours the terminal shows, for pictures drawn
+	// with half blocks (chat previews, and photos without pixels).
+	Colors      termimg.Colors
+	MediaDir    string // where media opened for viewing is kept
+	DownloadDir string // where "save" puts files
 	// NewVersion, once set, holds a newer published version of wa.
 	NewVersion *atomic.Pointer[string]
 }
@@ -54,7 +63,7 @@ type model struct {
 	ctx  context.Context
 	be   Backend
 	opts Options
-	out  io.Writer // the terminal itself, for drawing photos
+	out  *termOut // the terminal itself, for drawing photos
 
 	width, height int
 	ready         bool
@@ -106,6 +115,9 @@ type model struct {
 	overlay  *overlay
 	viewer   *viewer
 	prompt   *linePrompt
+	// wantPhoto is the photo the viewer is to open once it has been
+	// downloaded (see photoKey): the last one Enter was pressed on.
+	wantPhoto string
 
 	// --- live state ---
 	conn     whatsapp.ConnState
@@ -141,7 +153,7 @@ type attachment struct {
 	asDocument bool
 }
 
-func newModel(ctx context.Context, be Backend, opts Options, out io.Writer) *model {
+func newModel(ctx context.Context, be Backend, opts Options, out *termOut) *model {
 	return &model{
 		ctx:        ctx,
 		be:         be,
@@ -233,7 +245,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ready = true
 		m.resized()
 		if m.viewer != nil {
-			return m, m.viewer.redraw(m)
+			return m, m.viewer.request(m, true)
 		}
 		return m, m.wantPreviews()
 
@@ -336,8 +348,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.mediaSaved(msg)
 
 	case viewerDrawnMsg:
-		if m.viewer != nil && msg.seq == m.viewer.seq {
-			m.viewer.drawn(msg)
+		if m.viewer != nil && msg.v == m.viewer {
+			return m, m.viewer.drawn(m, msg)
 		}
 		return m, nil
 
@@ -448,7 +460,14 @@ func (m *model) info(text string) tea.Cmd { return m.setStatus(text, false) }
 func (m *model) fail(err error) tea.Cmd   { return m.setStatus(err.Error(), true) }
 
 // titleCmd puts the number of unread chats in the terminal's title bar.
+// Not while the photo viewer is open: Bubble Tea writes the title from
+// its event loop, which would wait there for a picture being written,
+// and no key could stop the picture meanwhile. Closing the viewer calls
+// this again.
 func (m *model) titleCmd() tea.Cmd {
+	if m.viewer != nil {
+		return nil
+	}
 	unread := 0
 	for _, c := range m.chats {
 		if (c.UnreadCount > 0 || c.MarkedUnread) && !c.Archived {

@@ -70,8 +70,13 @@ func startConsole(t *testing.T, exe string, env []string, cols, rows int) *conso
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A later entry for a name overrides an earlier one, as with
+	// exec.Cmd, which this borrows the rule from: a program started with
+	// CreateProcess itself would see the first, the inherited value.
+	dedup := exec.Command(exe)
+	dedup.Env = env
 	var block []uint16
-	for _, kv := range env {
+	for _, kv := range dedup.Environ() {
 		block = append(block, windows.StringToUTF16(kv)...)
 	}
 	block = append(block, 0)
@@ -189,12 +194,21 @@ func TestEndToEndInAPseudoConsole(t *testing.T) {
 		"WA_DEMO=1",
 		"WA_DEMO_LOG="+sentLog,
 		"APPDATA="+filepath.Join(dir, "appdata"), // keep the real config and data out of it
-		"WT_SESSION=e2e", // as inside Windows Terminal: photos are drawn with Sixel
+		"WT_SESSION=e2e", // as inside Windows Terminal
+		"TERM_PROGRAM=",  // ...and not a terminal started from it (VS Code sets this)
 	)
 	// The one-time import of the old JSON stores runs as a helper process
 	// (the hidden command Run starts by itself when it finds them).
 	dataDir := filepath.Join(dir, "appdata", "wa", "data")
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Which console host runs the program decides what it answers when
+	// asked what it can draw (a newer one passes the question on to this
+	// pretend terminal, which answers only once; an older one answers
+	// itself, without Sixel): settle it, as a user can.
+	config := filepath.Join(dir, "appdata", "wa", "config.json")
+	if err := os.WriteFile(config, []byte(`{"imageProtocol":"sixel"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	legacy := map[string]string{
@@ -273,13 +287,13 @@ func TestEndToEndInAPseudoConsole(t *testing.T) {
 	}
 	c.waitForText(5*time.Second, "r reply")
 	c.write("\r")
-	c.waitForText(10*time.Second, "any key closes")
+	c.waitForText(10*time.Second, "+/- zoom")
 	// The caption says "loading…" until the picture has been decoded,
 	// scaled and written out; then it names the drawing mode.
 	c.waitFor(10*time.Second, "the photo to be drawn", func() bool {
 		out := c.text()
 		after := out[strings.LastIndex(out, "loading"):] // what was drawn after the "loading…" caption
-		return strings.Contains(after, "1600×1000") && strings.Contains(after, "sixel") && strings.Contains(after, "any key closes")
+		return strings.Contains(after, "1600×1000") && strings.Contains(after, "sixel") && strings.Contains(after, "+/- zoom")
 	})
 	if out := c.text(); strings.Contains(out, "Couldn't show this photo") || strings.Contains(out, "too large to draw") {
 		t.Fatal("the viewer reported that it could not draw the photo")
@@ -287,7 +301,7 @@ func TestEndToEndInAPseudoConsole(t *testing.T) {
 	c.write("x")
 	c.waitFor(5*time.Second, "the viewer to close", func() bool {
 		out := c.text()
-		return strings.LastIndex(out, "r reply") > strings.LastIndex(out, "any key closes")
+		return strings.LastIndex(out, "r reply") > strings.LastIndex(out, "+/- zoom")
 	})
 
 	// Ctrl+C quits cleanly.
