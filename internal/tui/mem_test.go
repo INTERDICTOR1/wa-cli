@@ -15,7 +15,10 @@ func TestRAMCounterInHeader(t *testing.T) {
 	}
 
 	// The peak is kept and shown once the current figure drops below it;
-	// above the budget the counter is drawn as a warning.
+	// above the budget the counter is drawn as a warning. (Forget the real
+	// figures first: other tests in this process, the race detector too,
+	// may have taken the real peak past the one played here.)
+	h.m.mem, h.m.memPeak = 0, 0
 	h.send(memSampleMsg{bytes: 120 << 20, ok: true})
 	if !strings.Contains(h.m.memText(), "RAM 120 MB") || h.m.memText() == dimStyle.Render("RAM 120 MB") {
 		t.Errorf("over budget: %q", h.m.memText())

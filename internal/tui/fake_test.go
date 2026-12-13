@@ -245,7 +245,7 @@ type harness struct {
 
 func newHarness(t *testing.T, be *fakeBackend, w, h int) *harness {
 	t.Helper()
-	m := newModel(context.Background(), be, Options{ImageProtocol: termimg.Blocks, MediaDir: t.TempDir(), DownloadDir: t.TempDir()}, nil)
+	m := newModel(context.Background(), be, Options{Terminal: termimg.Terminal{Protocol: termimg.Blocks}, MediaDir: t.TempDir(), DownloadDir: t.TempDir()}, nil)
 	hn := &harness{t: t, m: m, be: be}
 	hn.exec(m.Init())
 	hn.send(tea.WindowSizeMsg{Width: w, Height: h})

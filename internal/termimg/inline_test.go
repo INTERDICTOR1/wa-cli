@@ -92,7 +92,7 @@ func TestWriteITerm(t *testing.T) {
 			}
 			want := map[string]string{
 				"size": strconv.Itoa(len(tt.file)), "width": tt.wantW, "height": tt.wantH,
-				"preserveAspectRatio": "1", "inline": "1",
+				"preserveAspectRatio": "1", "doNotMoveCursor": "1", "inline": "1",
 			}
 			if tt.fileName != "" {
 				want["name"] = base64.StdEncoding.EncodeToString([]byte(tt.fileName))
@@ -106,6 +106,30 @@ func TestWriteITerm(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWriteITermPixels(t *testing.T) {
+	file := encodeJPEG(t, gradient(40, 30))
+	for _, tt := range []struct {
+		w, h         int
+		wantW, wantH string
+	}{
+		{1600, 1200, "1600px", "1200px"},
+		{0, 300, "auto", "300px"},
+		{640, -1, "640px", "auto"},
+	} {
+		var buf bytes.Buffer
+		if err := WriteITermPixels(&buf, bytes.NewReader(file), int64(len(file)), "p.jpg", tt.w, tt.h); err != nil {
+			t.Fatal(err)
+		}
+		args, _, got := parseITerm(t, buf.Bytes())
+		if args["width"] != tt.wantW || args["height"] != tt.wantH {
+			t.Errorf("%dx%d: width=%q height=%q, want %q and %q", tt.w, tt.h, args["width"], args["height"], tt.wantW, tt.wantH)
+		}
+		if !bytes.Equal(got, file) {
+			t.Errorf("%dx%d: the payload isn't the file", tt.w, tt.h)
+		}
 	}
 }
 
@@ -328,5 +352,48 @@ func TestWriteKittyErrors(t *testing.T) {
 	}
 	if spent > 128<<10 {
 		t.Errorf("WriteKitty allocated %d bytes for %d bytes of output", spent, out.bytes)
+	}
+}
+
+func TestWriteKittyCells(t *testing.T) {
+	img := gradient(50, 40)
+	for _, tt := range []struct {
+		id, cols, rows int
+		want           map[string]string
+	}{
+		{0, 0, 0, map[string]string{"C": "1"}},
+		{0, -3, 7, map[string]string{"C": "1"}}, // not both positive: pixel for pixel
+		{0, 12, 5, map[string]string{"C": "1", "c": "12", "r": "5"}},
+		{2, 0, 0, map[string]string{"C": "1", "i": "2"}},
+		{-1, 3, 4, map[string]string{"C": "1", "c": "3", "r": "4"}}, // no id
+		{7, 3, 4, map[string]string{"C": "1", "i": "7", "c": "3", "r": "4"}},
+	} {
+		var buf bytes.Buffer
+		if err := WriteKittyCells(&buf, img, tt.id, tt.cols, tt.rows); err != nil {
+			t.Fatal(err)
+		}
+		got := parseKitty(t, buf.Bytes())
+		want := map[string]string{"a": "T", "f": "24", "s": "50", "v": "40", "q": "2", "m": got.keys["m"]}
+		for k, v := range tt.want {
+			want[k] = v
+		}
+		if len(got.keys) != len(want) {
+			t.Errorf("cells %dx%d: keys %v, want %v", tt.cols, tt.rows, got.keys, want)
+		}
+		for k, v := range want {
+			if got.keys[k] != v {
+				t.Errorf("cells %dx%d: %s=%q, want %q", tt.cols, tt.rows, k, got.keys[k], v)
+			}
+		}
+		if len(got.data) != 50*40*3 {
+			t.Errorf("cells %dx%d: %d bytes of pixels", tt.cols, tt.rows, len(got.data))
+		}
+	}
+	if !strings.HasPrefix(KittyDeleteAll, "\x1b_G") || !strings.HasSuffix(KittyDeleteAll, "\x1b\\") ||
+		!strings.Contains(KittyDeleteAll, "a=d") || !strings.Contains(KittyDeleteAll, "d=A") {
+		t.Errorf("KittyDeleteAll = %q", KittyDeleteAll)
+	}
+	if got, want := KittyDelete(3), "\x1b_Ga=d,d=I,i=3,q=2\x1b\\"; got != want {
+		t.Errorf("KittyDelete(3) = %q, want %q", got, want)
 	}
 }

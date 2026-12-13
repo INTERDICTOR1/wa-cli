@@ -29,7 +29,7 @@ func TestCost(t *testing.T) {
 		{-3, 50, 7, "png", 7},
 		// Absurd sizes must saturate, not wrap around to something small.
 		{math.MaxInt32, math.MaxInt32, 1, "png", math.MaxInt64},
-		{1 << 40, 1 << 40, 1, "jpeg", math.MaxInt64},
+		{math.MaxInt, math.MaxInt, 1, "jpeg", math.MaxInt64}, // 1<<63-1 on 64-bit systems
 		{1, 1, math.MaxInt64, "png", math.MaxInt64},
 	}
 	for _, tt := range tests {
@@ -295,6 +295,9 @@ func TestBudget(t *testing.T) {
 		t.Run(h.name, func(t *testing.T) {
 			info, err := ProbeBytes(h.data)
 			if err != nil {
+				if h.tooLarge && isTooLarge(err) {
+					return // too many bytes to count on a 32-bit system
+				}
 				t.Fatalf("ProbeBytes: %v", err)
 			}
 			img, _, err := Decode(h.data, DefaultBudget)

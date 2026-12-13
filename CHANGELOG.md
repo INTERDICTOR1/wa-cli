@@ -28,6 +28,23 @@ from v1.0.0 onward.
 
 Fixed
 
+- Photos looked blurry. The drawing mode was guessed from environment
+  variables, so most terminals that can show real pixels (VS Code,
+  Konsole, foot, WezTerm, any terminal over SSH or in tmux) got block
+  characters; pictures were sized for a cell of 10×20 pixels whatever
+  the real one; and the viewer couldn't zoom. wa now asks the terminal
+  what it can draw and how big its cells are (Windows consoles too),
+  sizes pictures to the real pixels, and the viewer zooms, fills the
+  screen and moves around. Photos too big to decode within the memory
+  budget (HD photos saved progressively) are drawn by a short-lived
+  helper process instead of being refused. Half blocks fall back to 256
+  colours where 24-bit colour isn't available, and a screen update can
+  no longer land in the middle of a picture and corrupt it. In tmux,
+  pictures need tmux 3.4 or later in a terminal with Sixel, and tmux
+  has to know the size of that terminal's cells; over SSH from inside
+  tmux wa can't check, so it draws block characters unless
+  `imageProtocol` is `sixel`. With `imageProtocol` set to `blocks` the
+  terminal isn't asked anything.
 - Pasting text with line breaks sent the first line at once and each
   other line as its own message. On Windows every pasted line break
   reached the TUI as an Enter key press. The TUI now reads the Windows

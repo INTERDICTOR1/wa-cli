@@ -207,3 +207,124 @@ func TestHalfBlocksColours(t *testing.T) {
 		t.Errorf("transparency: %v", got)
 	}
 }
+
+// palette256 is the xterm palette's entries 16-255 as the terminal shows
+// them.
+func palette256(n int) [3]int32 {
+	if n >= 232 {
+		v := int32(8 + 10*(n-232))
+		return [3]int32{v, v, v}
+	}
+	n -= 16
+	return [3]int32{cubeLevels[n/36], cubeLevels[n/6%6], cubeLevels[n%6]}
+}
+
+func TestXterm256(t *testing.T) {
+	known := map[[3]uint8]uint8{
+		{0, 0, 0}:       16,
+		{255, 255, 255}: 231,
+		{255, 0, 0}:     196,
+		{0, 255, 0}:     46,
+		{0, 0, 255}:     21,
+		{95, 135, 175}:  67,
+		{128, 128, 128}: 244,
+		{8, 8, 8}:       232,
+		{238, 238, 238}: 255,
+	}
+	for c, want := range known {
+		if got := xterm256(c[0], c[1], c[2]); got != want {
+			t.Errorf("xterm256(%v) = %d, want %d", c, got, want)
+		}
+	}
+	// Whatever the colour, the entry chosen is as near as any (by the
+	// same weighted distance), and never one of the theme's 16.
+	dist := func(c [3]uint8, p [3]int32) int32 {
+		d := [3]int32{int32(c[0]) - p[0], int32(c[1]) - p[1], int32(c[2]) - p[2]}
+		return channelWeight[0]*d[0]*d[0] + channelWeight[1]*d[1]*d[1] + channelWeight[2]*d[2]*d[2]
+	}
+	for r := 0; r < 256; r += 5 {
+		for g := 0; g < 256; g += 7 {
+			for b := 0; b < 256; b += 3 {
+				c := [3]uint8{uint8(r), uint8(g), uint8(b)}
+				got := int(xterm256(c[0], c[1], c[2]))
+				if got < 16 {
+					t.Fatalf("xterm256(%v) = %d, one of the theme colours", c, got)
+				}
+				best := int32(1 << 30)
+				for n := 16; n < 256; n++ {
+					best = min(best, dist(c, palette256(n)))
+				}
+				if d := dist(c, palette256(got)); d > best {
+					t.Fatalf("xterm256(%v) = %d at distance %d, the nearest is at %d", c, got, d, best)
+				}
+			}
+		}
+	}
+}
+
+func TestHalfBlocks256(t *testing.T) {
+	img := photo(64, 40)
+	out := HalfBlocksIn(img, 32, 10, Colors256)
+	if strings.Contains(out, "38;2;") || strings.Contains(out, "48;2;") {
+		t.Fatal("24-bit colour in 256-colour output")
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 10 {
+		t.Fatalf("%d lines, want 10", len(lines))
+	}
+	for n, line := range lines {
+		rest, ok := strings.CutSuffix(line, "\x1b[0m")
+		if !ok {
+			t.Fatalf("line %d doesn't end with a reset", n)
+		}
+		cells, fgSet, bgSet := 0, false, false
+		for rest != "" {
+			if after, ok := strings.CutPrefix(rest, "▀"); ok {
+				if !fgSet || !bgSet {
+					t.Fatalf("line %d: a cell before both colours are set", n)
+				}
+				cells++
+				rest = after
+				continue
+			}
+			after, ok := strings.CutPrefix(rest, "\x1b[")
+			end := strings.IndexByte(after, 'm')
+			if !ok || end < 0 {
+				t.Fatalf("line %d: unexpected %q", n, rest[:min(len(rest), 20)])
+			}
+			params := strings.Split(after[:end], ";")
+			if len(params)%3 != 0 {
+				t.Fatalf("line %d: bad sequence %q", n, after[:end])
+			}
+			for ; len(params) > 0; params = params[3:] {
+				v, err := strconv.Atoi(params[2])
+				if params[1] != "5" || err != nil || v < 16 || v > 255 {
+					t.Fatalf("line %d: bad sequence %q", n, after[:end])
+				}
+				switch params[0] {
+				case "38":
+					fgSet = true
+				case "48":
+					bgSet = true
+				default:
+					t.Fatalf("line %d: bad sequence %q", n, after[:end])
+				}
+			}
+			rest = after[end+1:]
+		}
+		if cells != 32 {
+			t.Fatalf("line %d: %d cells, want 32", n, cells)
+		}
+	}
+	// A flat picture: one sequence per line, setting both colours.
+	flat := image.NewRGBA(image.Rect(0, 0, 4, 4))
+	for i := range flat.Pix {
+		flat.Pix[i] = []uint8{255, 0, 0, 255}[i%4]
+	}
+	if got, want := HalfBlocksIn(flat, 4, 2, Colors256), "\x1b[38;5;196;48;5;196m▀▀▀▀\x1b[0m\n\x1b[38;5;196;48;5;196m▀▀▀▀\x1b[0m"; got != want {
+		t.Errorf("flat red = %q, want %q", got, want)
+	}
+	if HalfBlocksIn(img, 32, 10, TrueColor) != HalfBlocks(img, 32, 10) {
+		t.Error("HalfBlocksIn with TrueColor differs from HalfBlocks")
+	}
+}

@@ -19,7 +19,6 @@ import (
 	"github.com/codebyoketch/wa-cli/internal/conin"
 	"github.com/codebyoketch/wa-cli/internal/msgstore"
 	"github.com/codebyoketch/wa-cli/internal/store"
-	"github.com/codebyoketch/wa-cli/internal/termimg"
 	"github.com/codebyoketch/wa-cli/internal/update"
 	"github.com/codebyoketch/wa-cli/internal/version"
 	"github.com/codebyoketch/wa-cli/internal/whatsapp"
@@ -107,13 +106,9 @@ func Run(a *app.App) error {
 	defer cancel()
 
 	opts := Options{
-		Mouse:         a.Config.Mouse,
-		ImageProtocol: termimg.Detect(os.Getenv),
-		MediaDir:      filepath.Join(a.Config.DataDir, "media"),
-		DownloadDir:   a.Config.DownloadDir,
-	}
-	if p, ok := termimg.ParseProtocol(a.Config.ImageProtocol); ok {
-		opts.ImageProtocol = p
+		Mouse:       a.Config.Mouse,
+		MediaDir:    filepath.Join(a.Config.DataDir, "media"),
+		DownloadDir: a.Config.DownloadDir,
 	}
 	if opts.DownloadDir == "" {
 		opts.DownloadDir = downloadsDir()
@@ -129,6 +124,7 @@ func Run(a *app.App) error {
 	if os.Getenv("WA_DEMO") == "1" {
 		demo := newDemoBackend()
 		opts.MediaDir = filepath.Join(os.TempDir(), "wa-demo-media")
+		opts.setTerminal(a.Config.ImageProtocol, os.Stdin, os.Stdout, os.Getenv)
 		return runUI(ctx, demo, opts, os.Stdout, func(post func(whatsapp.Event)) error {
 			demo.onEvent(post)
 			post(whatsapp.ConnEvent{State: whatsapp.ConnConnected})
@@ -154,6 +150,8 @@ func Run(a *app.App) error {
 		}()
 	}
 	openDebugLog(a.Config.DataDir)
+	// Before anything else reads the terminal: this asks it questions.
+	opts.setTerminal(a.Config.ImageProtocol, os.Stdin, realStdout, os.Getenv)
 
 	dbLog := waLog.Stdout("Database", "WARN", true)
 	container, err := store.Open(ctx, a.Config.DataDir, dbLog)
@@ -192,7 +190,8 @@ func Run(a *app.App) error {
 // the program can receive events: it hooks the backend's events up to
 // post and gets the backend going.
 func runUI(ctx context.Context, be Backend, opts Options, out io.Writer, start func(post func(whatsapp.Event)) error) error {
-	m := newModel(ctx, be, opts, out)
+	screen := newTermOut(out)
+	m := newModel(ctx, be, opts, screen)
 
 	// Everything headed for the UI from other goroutines (keys from our
 	// own console reader, events from WhatsApp) goes through this queue,
@@ -220,7 +219,7 @@ func runUI(ctx context.Context, be Backend, opts Options, out io.Writer, start f
 		}
 	}
 
-	progOpts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(out)}
+	progOpts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithOutput(screen.forProgram()), endPicturesOnQuit(screen)}
 	// On Windows our own reader replaces Bubble Tea's, which turns every
 	// line break of a pasted text into an Enter key press (see
 	// internal/conin). Elsewhere Bubble Tea's reader handles pastes fine.
@@ -258,7 +257,26 @@ func runUI(ctx context.Context, be Backend, opts Options, out io.Writer, start f
 		return err
 	}
 	_, err = p.Run()
+	// Bubble Tea has left the alternate screen. A picture still being
+	// drawn (Bubble Tea doesn't wait for commands) must not reach the
+	// shell's screen.
+	screen.close()
 	return err
+}
+
+// endPicturesOnQuit stops every picture as soon as Bubble Tea is told to
+// quit, before it gives the terminal back. A quit by signal (SIGTERM, or
+// SIGINT sent with kill) goes straight to Bubble Tea's event loop, past
+// Update, so nothing else stops a picture still being drawn, which would
+// otherwise land on the shell's screen.
+func endPicturesOnQuit(screen *termOut) tea.ProgramOption {
+	return tea.WithFilter(func(_ tea.Model, msg tea.Msg) tea.Msg {
+		switch msg.(type) {
+		case tea.QuitMsg, tea.InterruptMsg:
+			screen.endPictures()
+		}
+		return msg
+	})
 }
 
 // capLogFile starts a log over once it passes limit bytes, so it can't

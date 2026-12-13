@@ -186,10 +186,10 @@ func (m *model) wantPreviews() tea.Cmd {
 	if len(jobs) == 0 || !m.previews.begin() {
 		return nil
 	}
-	return loadPreviewsCmd(m.ctx, m.be, m.previews, m.openJID, jobs)
+	return loadPreviewsCmd(m.ctx, m.be, m.previews, m.openJID, jobs, m.opts.Colors)
 }
 
-func loadPreviewsCmd(ctx context.Context, be Backend, cache *previewCache, chatJID string, jobs []previewJob) tea.Cmd {
+func loadPreviewsCmd(ctx context.Context, be Backend, cache *previewCache, chatJID string, jobs []previewJob, colors termimg.Colors) tea.Cmd {
 	return func() tea.Msg {
 		defer cache.end()
 		for _, job := range jobs {
@@ -202,7 +202,7 @@ func loadPreviewsCmd(ctx context.Context, be Backend, cache *previewCache, chatJ
 				cache.set(job.view.ID, "", 0, 0)
 				continue
 			}
-			pic := termimg.HalfBlocks(img, job.cols, job.rows)
+			pic := termimg.HalfBlocksIn(img, job.cols, job.rows, colors)
 			// Exactly the reserved height, so the chat doesn't shift.
 			lines := strings.Split(pic, "\n")
 			for len(lines) < job.rows {
