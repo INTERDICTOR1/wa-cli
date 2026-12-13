@@ -8,6 +8,22 @@ from v1.0.0 onward.
 
 ## [Unreleased]
 
+### Security
+
+- On Windows, anyone who could message you could run commands on your
+  computer while the chat app or `wa watch` was open. Desktop
+  notifications went through beeep and go-toast, which put the sender's
+  name and the message text into the toast's XML without escaping it.
+  When text such as `]]>` broke that XML, go-toast tried again by
+  pasting the same XML into a PowerShell script and running it in a
+  hidden window, so a `$(...)` in a message, a push name or a group's
+  subject ran as a command. Notifications are on by default, so no
+  setting stood in the way. wa now builds the toast itself, with the
+  text escaped, and shows it through the Windows Runtime only: there is
+  no PowerShell route, and a test fails the build if one comes back. On
+  every system, notification text loses control characters and is capped
+  in length, and popups are labelled "wa" instead of "DefaultAppName".
+
 ### TUI overhaul
 
 Fixed

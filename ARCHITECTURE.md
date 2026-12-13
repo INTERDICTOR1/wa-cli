@@ -19,7 +19,7 @@ main.go
               ├── internal/chatstore   Local chat index      ┐ one SQLite file,
               ├── internal/msgstore    Local message history ┘ via internal/localdb
               ├── internal/termimg     Image decoding/scaling within a memory budget
-              └── internal/notify      Desktop notifications (beeep)
+              └── internal/notify      Desktop notifications (beeep; Windows: wintoast)
 
         └── internal/tui              Full-screen terminal UI (Bubble Tea)
               ├── internal/conin       Windows console input (pastes, Shift+Enter)
@@ -51,7 +51,7 @@ graph TD
     chatstore --> localdb["internal/localdb (SQLite: wa.db)"]
     msgstore --> localdb
     whatsapp --> termimg["internal/termimg (images)"]
-    whatsapp --> notify["internal/notify (beeep)"]
+    whatsapp --> notify["internal/notify (beeep; Windows: wintoast)"]
     whatsapp --> whatsmeow["go.mau.fi/whatsmeow"]
 
     cmd --> tui["internal/tui (Bubble Tea)"]
